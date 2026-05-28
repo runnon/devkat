@@ -16,12 +16,14 @@ let piDir    = home.appendingPathComponent(".pi")
 
 func run() {
     if args.contains("--login")     { return runLogin() }
+    if args.contains("--check-login") { return runCheckLogin() }
     if args.contains("--logout")    { return runLogout() }
     if args.contains("--list")      { return listSessions() }
     if args.contains("--install")   { return installDaemon() }
     if args.contains("--uninstall") { return uninstallDaemon() }
     if args.contains("--status")    { return daemonStatus() }
     if args.contains("--sync-all")  { return syncAll(verbose: !args.contains("--quiet")) }
+    if args.dropFirst().first == "update" { return runUpdate(force: args.contains("--force")) }
     if args.contains("--cursor-test") { return runCursorTest() }
 
     // --session <path>  forces a specific session file (auto-detects source)
@@ -231,6 +233,15 @@ func runLogout() {
     clearCredentials()
     clearAccountCreatedAt()
     print("devkat-push: logged out")
+}
+
+func runCheckLogin() {
+    do {
+        _ = try validAccessToken()
+        exit(0)
+    } catch {
+        exit(1)
+    }
 }
 
 // MARK: - List
