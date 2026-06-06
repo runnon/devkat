@@ -20,13 +20,8 @@ private func currentHostname() -> String {
 }
 
 @discardableResult
-func upsertInstallation() -> Bool {
-    let token: String
-    do {
-        token = try validAccessToken()
-    } catch {
-        return false
-    }
+func upsertInstallation(accessToken: String? = nil) -> Bool {
+    guard let token = accessToken ?? (try? validAccessToken()) else { return false }
 
     guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/upsert_installation") else {
         return false

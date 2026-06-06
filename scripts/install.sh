@@ -75,6 +75,12 @@ esac
 
 mkdir -p "$INSTALL_DIR"
 
+# Stop the existing daemon before replacing the binary or refreshing auth.
+# Otherwise an in-flight sync can overwrite newly rotated credentials.
+if [ -x "$INSTALL_DIR/$BINARY" ]; then
+    "$INSTALL_DIR/$BINARY" --uninstall >/dev/null 2>&1 || true
+fi
+
 mv "$TMP_DIR/$BINARY" "$INSTALL_DIR/$BINARY"
 chmod +x "$INSTALL_DIR/$BINARY"
 
@@ -95,4 +101,10 @@ esac
 echo "  ✓ Installed"
 echo ""
 
-"$INSTALL_DIR/$BINARY" --login < /dev/tty
+if "$INSTALL_DIR/$BINARY" --check-login >/dev/null 2>&1; then
+    echo "  ✓ Existing login found"
+    echo ""
+    "$INSTALL_DIR/$BINARY" --install
+else
+    "$INSTALL_DIR/$BINARY" --login < /dev/tty
+fi

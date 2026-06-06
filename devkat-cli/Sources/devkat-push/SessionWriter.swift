@@ -44,7 +44,10 @@ private struct MergeParams: Encodable {
 
 public func writeSession(_ session: ParsedSession) throws {
     let token = try validAccessToken()
+    try writeSession(session, accessToken: token)
+}
 
+func writeSession(_ session: ParsedSession, accessToken token: String) throws {
     let fmt = ISO8601DateFormatter()
     let params = MergeParams(
         p_id: session.id,
