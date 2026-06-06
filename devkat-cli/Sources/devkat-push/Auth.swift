@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 // Supabase project constants -- same for all users of the app
 let supabaseURL    = "https://sbuskyzrwhlqlxxkoozq.supabase.co"
@@ -34,6 +39,28 @@ struct StoredCredentials: Codable {
 private var configURL: URL {
     let home = FileManager.default.homeDirectoryForCurrentUser
     return home.appendingPathComponent(".devkat/config.json")
+}
+
+private var authLockURL: URL {
+    configURL.deletingLastPathComponent().appendingPathComponent("auth.lock")
+}
+
+private func withAuthLock<T>(_ body: () throws -> T) throws -> T {
+    let directory = authLockURL.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+    let descriptor = open(authLockURL.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+    guard descriptor >= 0 else {
+        throw AuthError(message: "Could not lock stored credentials")
+    }
+    defer { close(descriptor) }
+
+    guard flock(descriptor, LOCK_EX) == 0 else {
+        throw AuthError(message: "Could not lock stored credentials")
+    }
+    defer { flock(descriptor, LOCK_UN) }
+
+    return try body()
 }
 
 func loadCredentials() -> StoredCredentials? {
@@ -94,12 +121,12 @@ func writeInstallTimestamp() {
 /// first call and caching to ~/.devkat/account_created_at.txt thereafter.
 /// Falls back to the install timestamp if the fetch fails (so we never drop
 /// every session due to a transient network error).
-func loadAccountCreatedAt() -> Date {
+func loadAccountCreatedAt(accessToken: String? = nil) -> Date {
     if let str = try? String(contentsOf: accountCreatedAtURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
        let ts = TimeInterval(str) {
         return Date(timeIntervalSince1970: ts)
     }
-    if let fetched = try? fetchAccountCreatedAt() {
+    if let fetched = try? fetchAccountCreatedAt(accessToken: accessToken) {
         let ts = String(fetched.timeIntervalSince1970)
         let dir = accountCreatedAtURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -118,8 +145,8 @@ private struct SupabaseUser: Decodable {
     enum CodingKeys: String, CodingKey { case createdAt = "created_at" }
 }
 
-private func fetchAccountCreatedAt() throws -> Date {
-    let token = try validAccessToken()
+private func fetchAccountCreatedAt(accessToken: String? = nil) throws -> Date {
+    let token = try accessToken ?? validAccessToken()
     let url = URL(string: "\(supabaseURL)/auth/v1/user")!
     var req = URLRequest(url: url)
     req.httpMethod = "GET"
@@ -234,12 +261,22 @@ private func performAuthRequest(_ req: URLRequest) throws -> StoredCredentials {
 // MARK: - Get valid token (auto-refresh)
 
 func validAccessToken() throws -> String {
-    guard var creds = loadCredentials() else {
-        throw AuthError(message: "Not logged in. Run: devkat-push --login")
+    try withAuthLock {
+        guard var creds = loadCredentials() else {
+            throw AuthError(message: "Not logged in. Run: devkat-push --login")
+        }
+        if creds.isExpired {
+            do {
+                creds = try refreshToken(creds.refreshToken)
+                try saveCredentials(creds)
+            } catch {
+                if error.localizedDescription.contains("refresh_token_not_found") {
+                    clearCredentials()
+                    throw AuthError(message: "Login expired. Run: devkat-push --login")
+                }
+                throw error
+            }
+        }
+        return creds.accessToken
     }
-    if creds.isExpired {
-        creds = try refreshToken(creds.refreshToken)
-        try saveCredentials(creds)
-    }
-    return creds.accessToken
 }

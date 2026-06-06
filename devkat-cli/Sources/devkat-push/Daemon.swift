@@ -19,17 +19,21 @@ private func fileIsCold(_ url: URL) -> Bool {
 
 func syncAll(verbose: Bool = false) {
     print("devkat-push: starting sync…"); fflush(stdout)
-    guard loadCredentials() != nil else {
-        print("devkat-push: not logged in. Run: devkat-push --login")
+    let accessToken: String
+    do {
+        accessToken = try validAccessToken()
+    } catch {
+        print("devkat-push: authentication failed - \(error.localizedDescription)")
+        print("devkat-push: run `devkat-push --login` to sign in again")
         exit(1)
     }
 
-    upsertInstallation() // heartbeat — keeps last_seen_at fresh for the iOS UI
+    upsertInstallation(accessToken: accessToken) // heartbeat — keeps last_seen_at fresh for the iOS UI
 
     // Cutoff = the user's account creation date. Sessions that ended at or
     // before this point are pure history and never get pushed; live sessions
     // that straddle the boundary still go through.
-    let cutoff = loadAccountCreatedAt()
+    let cutoff = loadAccountCreatedAt(accessToken: accessToken)
     var state = SyncState.load()
     var pushed = 0
     var failed = 0
@@ -54,13 +58,15 @@ func syncAll(verbose: Bool = false) {
                 guard session.startedAt >= cutoff else { continue }
                 if state.contains(session.id) && isCold(session) { continue }
 
-                try writeSession(session)
+                try writeSession(session, accessToken: accessToken)
                 pushed += 1
                 if verbose { printSyncLine(session) }
 
                 if isCold(session) { state.mark(session.id) }
             }
             if fileIsCold(url) { state.mark(sid) }
+        } catch JSONLParseError.emptyFile {
+            if verbose { print("  - claude/\(sid.prefix(8))… no session activity") }
         } catch {
             failed += 1
             if verbose { print("  ✗ claude/\(sid.prefix(8))… \(error.localizedDescription)") }
@@ -81,7 +87,7 @@ func syncAll(verbose: Bool = false) {
             if state.contains(session.id) && isCold(session) { continue }
 
             do {
-                try writeSession(session)
+                try writeSession(session, accessToken: accessToken)
                 pushed += 1
                 if verbose { printSyncLine(session) }
 
@@ -123,7 +129,7 @@ func syncAll(verbose: Bool = false) {
             if state.contains(session.id) && isCold(session) { continue }
 
             do {
-                try writeSession(session)
+                try writeSession(session, accessToken: accessToken)
                 pushed += 1
                 if verbose { printSyncLine(session) }
 
